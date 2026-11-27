@@ -18,11 +18,14 @@ public class MainActivity extends Activity {
     static final String DEFAULT = "Hi {client}, just checking in on invoice {invoice}. The remaining balance is {balance}. Please let me know when payment is expected. Thanks!";
     private LinearLayout content;
     private BillingClient billing;
+    private Ads ads;
     private EditText pdf;
     private String screen = "";
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        ads = new Ads(this, this::pro);
+        ads.setPrivacyUi(this::onPrivacyOptionsChanged);
         billing = BillingClient.newBuilder(this)
             .enablePendingPurchases(PendingPurchasesParams.newBuilder().enableOneTimeProducts().build())
             .enableAutoServiceReconnection().setListener((result, purchases) -> {
@@ -36,19 +39,31 @@ public class MainActivity extends Activity {
             }
             public void onBillingServiceDisconnected() {}
         });
+        ads.start();
         open(getIntent());
+    }
+
+    @Override protected void onPause() {
+        if (ads != null) ads.pause();
+        super.onPause();
     }
 
     @Override protected void onResume() {
         super.onResume();
+        if (ads != null) ads.resume();
         if (billing != null && billing.isReady()) refreshBilling();
         JSONArray rows = Reminders.read(this);
         for (int i = 0; i < rows.length(); i++) Reminders.schedule(this, rows.optJSONObject(i));
     }
 
     @Override protected void onDestroy() {
+        if (ads != null) ads.destroy();
         billing.endConnection();
         super.onDestroy();
+    }
+
+    private void onPrivacyOptionsChanged() {
+        if ("Settings".equals(screen)) settings();
     }
 
     @Override protected void onNewIntent(Intent intent) {
@@ -193,6 +208,13 @@ public class MainActivity extends Activity {
         content.setPadding(dp(22), dp(20), dp(22), dp(24));
         scroll.addView(content);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        FrameLayout bannerSlot = null;
+        if (title.equals("DueFollow")) {
+            bannerSlot = new FrameLayout(this);
+            bannerSlot.setVisibility(View.GONE);
+            bannerSlot.setBackgroundColor(Color.WHITE);
+            root.addView(bannerSlot, new LinearLayout.LayoutParams(-1, -2));
+        }
         LinearLayout navigation = new LinearLayout(this);
         navigation.setPadding(dp(10), dp(8), dp(10), dp(8));
         navigation.setBackgroundColor(Color.WHITE);
@@ -219,6 +241,10 @@ public class MainActivity extends Activity {
         }
         root.addView(navigation);
         setContentView(root);
+        if (ads != null) {
+            if (bannerSlot != null) ads.bindMainScreen(bannerSlot);
+            else ads.unbindMainScreen();
+        }
         TextView brand = text("DueFollow", 15, 0xff4f46e5, true);
         content.addView(brand);
         label(title.equals("DueFollow") ? "Get paid.\nStay in control." : title, 30);
@@ -256,8 +282,8 @@ public class MainActivity extends Activity {
         button.setElevation(dp(primary ? 4 : 1));
         String kind = title.startsWith("Add") ? "add" :
             title.contains("email") ? "mail" : title.contains("WhatsApp") ? "chat" :
-            title.startsWith("Save") || title.contains("paid") || title.contains("payment") ?
-                "check" : "invoice";
+            title.startsWith("Save") || title.contains("paid") || title.contains("payment")
+            || title.equals("Privacy options") ? "check" : "invoice";
         android.graphics.drawable.Drawable symbol = icon(kind, primary ? Color.WHITE : 0xff4f46e5);
         symbol.setBounds(0, 0, dp(22), dp(22));
         button.setCompoundDrawablesRelative(symbol, null, null, null);
@@ -375,6 +401,7 @@ public class MainActivity extends Activity {
         });
         button("Clients", this::clientList);
         button(pro() ? "Manage Pro" : "Explore Pro", this::plans);
+        button("Settings", this::settings);
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             button("Enable reminders", () -> requestPermissions(new String[]{
@@ -521,6 +548,7 @@ public class MainActivity extends Activity {
                     .put("due", date.toString()).put("link", payment).put("pdf", value(pdf))
                     .put("repeat", repeat.isChecked());
                 commit(row);
+                ads.afterInvoiceSaved();
             } catch (IllegalArgumentException | ArithmeticException | java.time.DateTimeException | JSONException ex) {
                 toast("Check the invoice number, amount, currency, date and HTTPS payment link.");
             }
@@ -629,14 +657,24 @@ public class MainActivity extends Activity {
                 }
                 final boolean entitlement = active;
                 runOnUiThread(() -> {
+                    if (isDestroyed()) return;
+                    if (entitlement) ads.stop();
                     if (entitlement == pro()) return;
                     Reminders.store(this).edit().putBoolean("pro", entitlement).apply();
                     JSONArray rows = Reminders.read(this);
                     for (int i = 0; i < rows.length(); i++) Reminders.schedule(this, rows.optJSONObject(i));
+                    if (!entitlement) ads.onBecameFree();
                     if (screen.equals("DueFollow Pro")) plans();
                     else if (screen.equals("DueFollow")) home();
+                    else if (screen.equals("Settings")) settings();
                 });
             });
+    }
+
+    private void settings() {
+        page("Settings");
+        label("DueFollow " + BuildConfig.VERSION_NAME, 16);
+        if (ads.isPrivacyOptionsRequired()) button("Privacy options", ads::showPrivacyOptions);
     }
 
     private void plans() {
@@ -661,6 +699,8 @@ public class MainActivity extends Activity {
         label("Get a follow-up reminder every three days.", 15);
         label("Personal client templates", 20);
         label("Keep your message consistent and ready to send.", 15);
+        label("No ads", 20);
+        label("Pro removes banner and full-screen ads.", 15);
         if (pro()) {
             label("Your subscription is active.", 16);
             button("Manage subscription", () -> launch(new Intent(Intent.ACTION_VIEW,

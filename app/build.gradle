@@ -6,9 +6,12 @@ android {
         applicationId 'com.aqualotus.duefollow'
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName '1.2'
+        versionCode 4
+        versionName '1.3'
+        // Debug and any non-release build use Google's sample AdMob app ID.
+        manifestPlaceholders = [admobAppId: 'ca-app-pub-3940256099942544~3347511713']
     }
+    buildFeatures { buildConfig true }
     signingConfigs {
         release {
             if (System.getenv('SIGNING_FILE')) {
@@ -19,6 +22,16 @@ android {
             }
         }
     }
-    buildTypes { release { if (System.getenv('SIGNING_FILE')) signingConfig signingConfigs.release } }
+    buildTypes {
+        release {
+            manifestPlaceholders = [admobAppId: 'ca-app-pub-3956817331315524~4610360972']
+            if (System.getenv('SIGNING_FILE')) signingConfig signingConfigs.release
+        }
+    }
 }
-dependencies { implementation 'com.android.billingclient:billing:8.0.0' }
+dependencies {
+    implementation 'com.android.billingclient:billing:8.0.0'
+    implementation 'com.google.android.gms:play-services-ads:25.5.0'
+    implementation 'com.google.android.ump:user-messaging-platform:4.0.0'
+    testImplementation 'junit:junit:4.13.2'
+}
